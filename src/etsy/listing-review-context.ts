@@ -10,7 +10,7 @@ const number = (value: unknown) =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 const bool = (value: unknown) => (typeof value === 'boolean' ? value : null);
 
-function mediaUrl(value: unknown): string | null {
+export function etsyMediaUrl(value: unknown): string | null {
   if (typeof value !== 'string' || value.length > 2048) return null;
   try {
     const url = new URL(value);
@@ -77,13 +77,14 @@ export function projectReviewContext(
             images: list(value.images, 20, (image) => ({
               rank: number(image.rank),
               altText: text(image.alt_text),
-              previewUrl: mediaUrl(image.url_570xN ?? image.url_fullxfull),
+              previewUrl: etsyMediaUrl(image.url_570xN ?? image.url_fullxfull),
             })),
             videos: list(value.videos, 5, (video) => ({
               width: number(video.width),
               height: number(video.height),
               state: text(video.video_state),
-              thumbnailUrl: mediaUrl(video.thumbnail_url),
+              thumbnailUrl: etsyMediaUrl(video.thumbnail_url),
+              playbackUrl: etsyMediaUrl(video.video_url),
             })),
           },
         }

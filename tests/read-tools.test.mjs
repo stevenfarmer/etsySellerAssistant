@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { registerReadOnlyListingTools } from '../dist/src/mcp/read-tools.js';
@@ -14,14 +15,14 @@ const listing = {
   url: 'https://www.etsy.com/listing/93003/fabricated',
 };
 
-function setup(service) {
+function setup(service, fetchMedia) {
   const tools = new Map();
   const server = {
     registerTool(name, config, handler) {
       tools.set(name, { config, handler });
     },
   };
-  registerReadOnlyListingTools(server, service);
+  registerReadOnlyListingTools(server, service, fetchMedia);
   return tools;
 }
 
@@ -168,4 +169,70 @@ test('expanded review requires a unique, allowlisted section set and uses the se
   const valid = await handler({ listingId: 93003, reviewSections: ['item'] });
   assert.deepEqual(calls, [[93003, ['item']]]);
   assert.equal(JSON.parse(valid.content[0].text).reviewContext.item.type, 'physical');
+});
+
+test('full listing review selects all allowed sections and returns actual image content', async () => {
+  const calls = [];
+  const requests = [];
+  const png =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jAxoAAAAASUVORK5CYII=';
+  const tools = setup(
+    {
+      async listActiveListings() {
+        return { listings: [listing], nextOffset: null };
+      },
+      async getListing() {
+        return listing;
+      },
+      async getListingReview(id, sections) {
+        calls.push([id, sections]);
+        return {
+          listing,
+          reviewContext: {
+            gallery: {
+              images: {
+                status: 'reported',
+                items: [
+                  { rank: 1, previewUrl: 'https://i.etsystatic.com/good.png' },
+                  { rank: 2, previewUrl: 'https://i.etsystatic.com.attacker.test/wrong.png' },
+                  { rank: 3, previewUrl: 'https://i.etsystatic.com/false.png' },
+                ],
+              },
+              videos: {
+                status: 'reported',
+                items: [{ playbackUrl: 'https://v.etsystatic.com/example.mp4' }],
+              },
+            },
+          },
+        };
+      },
+    },
+    async (url, init) => {
+      requests.push([url, init]);
+      return new globalThis.Response(
+        url.endsWith('/good.png') ? Buffer.from(png, 'base64') : 'Not an image',
+        {
+          headers: { 'content-type': 'image/png' },
+        },
+      );
+    },
+  );
+  const tool = tools.get('get_listing').handler;
+  assert.equal(
+    (await tool({ listingId: 93003, fullReview: true, reviewSections: ['item'] })).isError,
+    true,
+  );
+  assert.deepEqual(calls, []);
+  const output = await tool({ listingId: 93003, fullReview: true });
+  assert.deepEqual(calls, [[93003, ['item', 'gallery', 'personalization', 'inventory']]]);
+  assert.equal(requests.length, 2);
+  assert.ok(
+    requests.every(
+      ([, init]) => init.redirect === 'error' && init.credentials === 'omit' && !init.headers,
+    ),
+  );
+  const context = JSON.parse(output.content[0].text);
+  assert.deepEqual(context.photoDelivery, { attachedPositions: [1], missingPositions: [2, 3] });
+  assert.match(context.reviewContext.gallery.videos.items[0].playbackUrl, /example.mp4$/);
+  assert.deepEqual(output.content[2], { type: 'image', mimeType: 'image/png', data: png });
 });
