@@ -1,4 +1,9 @@
 import { isSupportedScopeSet } from '../auth/oauth.js';
+import {
+  projectReviewContext,
+  REVIEW_SECTIONS,
+  type ReviewSection,
+} from './listing-review-context.js';
 
 const API_ROOT = 'https://openapi.etsy.com/v3/application';
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -332,6 +337,47 @@ export class EtsyReadClient {
   }
 
   async getListing(listingId: number): Promise<ListingSummary> {
+    await this.#requireObservedListing(listingId);
+    const value = await this.#get(`/listings/${listingId}`);
+    return parseListing(value, this.#expectedShopId, this.#ownerId, false, listingId);
+  }
+
+  async getListingReview(listingId: number, sections: readonly ReviewSection[]) {
+    if (
+      !Array.isArray(sections) ||
+      !sections.length ||
+      sections.length > REVIEW_SECTIONS.length ||
+      new Set(sections).size !== sections.length ||
+      !sections.every((section) => REVIEW_SECTIONS.includes(section))
+    ) {
+      throw new EtsyReadError('invalid_input');
+    }
+    await this.#requireObservedListing(listingId);
+    const includes = [
+      ...(sections.includes('gallery') ? ['Images', 'Videos'] : []),
+      ...(sections.includes('personalization') ? ['Personalization'] : []),
+    ];
+    const query = includes.length ? `?includes=${includes.join(',')}` : '';
+    const value = await this.#get(`/listings/${listingId}${query}`);
+    const listing = parseListing(value, this.#expectedShopId, this.#ownerId, false, listingId);
+    if (!isRecord(value)) throw new EtsyReadError('invalid_response');
+    let inventory: unknown;
+    if (sections.includes('inventory')) {
+      const response = await this.#get(`/listings/batch/inventory?listing_ids=${listingId}`);
+      if (!isRecord(response) || !Array.isArray(response.results) || response.results.length > 1) {
+        throw new EtsyReadError('invalid_response');
+      }
+      const [row] = response.results;
+      if (row !== undefined) {
+        if (!isRecord(row) || row.listing_id !== listingId)
+          throw new EtsyReadError('identity_mismatch');
+        inventory = row.inventory;
+      }
+    }
+    return { listing, reviewContext: projectReviewContext(value, sections, inventory) };
+  }
+
+  async #requireObservedListing(listingId: number): Promise<void> {
     if (!isPositiveSafeInteger(listingId)) {
       throw new EtsyReadError('invalid_input');
     }
@@ -339,8 +385,6 @@ export class EtsyReadClient {
     if (!this.#knownListingIds.has(listingId)) {
       throw new EtsyReadError('listing_not_owned');
     }
-    const value = await this.#get(`/listings/${listingId}`);
-    return parseListing(value, this.#expectedShopId, this.#ownerId, false, listingId);
   }
 
   async #ensureConfiguredShop(): Promise<void> {

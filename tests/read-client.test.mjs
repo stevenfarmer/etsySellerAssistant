@@ -396,3 +396,108 @@ for (const name of ['TimeoutError', 'AbortError']) {
     assert.equal(calls.length, 1);
   });
 }
+
+const reviews = ['item', 'gallery', 'personalization', 'inventory'];
+
+test('review uses only fixed same-listing GETs and returns bounded, allowlisted context', async () => {
+  const full = listing({
+    listing_type: 'physical',
+    materials: ['wood'],
+    images: [
+      {
+        rank: 1,
+        alt_text: 'Front view',
+        url_570xN: 'https://i.etsystatic.com/photo.jpg?tracking=private',
+      },
+      { rank: 2, url_570xN: 'https://i.etsystatic.com.example.com/unsafe.jpg' },
+      ...Array.from({ length: 19 }, () => ({ rank: 3 })),
+    ],
+    videos: [],
+    personalization: {
+      personalization_questions: [
+        { question_text: 'Name?', required: true, buyer_answer: 'must not return' },
+      ],
+    },
+  });
+  const inv = {
+    results: [
+      {
+        listing_id: LISTING_ID,
+        inventory: {
+          products: [
+            {
+              sku: 'private-sku',
+              property_values: [{ property_name: 'Color', values: ['Blue'] }],
+              offerings: [{ quantity: 2, is_enabled: true }],
+            },
+          ],
+        },
+      },
+    ],
+  };
+  const { client, calls } = createClient([
+    response(shop()),
+    response({ count: 1, results: [listing()] }),
+    response(full),
+    response(inv),
+  ]);
+  await client.listActiveListings();
+  const result = await client.getListingReview(LISTING_ID, reviews);
+  const context = result.reviewContext;
+  assert.deepEqual(context.item.materials, ['wood']);
+  assert.equal(context.gallery.images.items[0].previewUrl, 'https://i.etsystatic.com/photo.jpg');
+  assert.equal(context.gallery.images.items[1].previewUrl, null);
+  assert.equal(context.gallery.images.items.length, 20);
+  assert.equal(context.gallery.images.truncated, true);
+  assert.equal(context.gallery.videos.status, 'reported');
+  assert.deepEqual(context.gallery.videos.items, []);
+  assert.equal(context.personalization.items[0].required, true);
+  assert.equal(context.inventory.items[0].options.items[0].name, 'Color');
+  assert.equal(context.inventory.items[0].offerings.items[0].quantity, 2);
+  assert.doesNotMatch(JSON.stringify(result), /buyer_answer|private-sku|must-not-be-returned/);
+  assert.deepEqual(
+    calls.slice(2).map(({ url }) => url.pathname + url.search),
+    [
+      `/v3/application/listings/${LISTING_ID}?includes=Images,Videos,Personalization`,
+      `/v3/application/listings/batch/inventory?listing_ids=${LISTING_ID}`,
+    ],
+  );
+  assert.ok(calls.every(({ init }) => init.method === 'GET' && init.redirect === 'error'));
+});
+
+test('review rejects unseen IDs and unsupported sections, and distinguishes missing data from empty', async () => {
+  const { client, calls } = createClient([
+    response(shop()),
+    response({ count: 1, results: [listing()] }),
+    response(listing({ images: [] })),
+  ]);
+  await assert.rejects(client.getListingReview(LISTING_ID, ['shipping']), {
+    code: 'invalid_input',
+  });
+  assert.equal(calls.length, 0);
+  await client.listActiveListings();
+  await assert.rejects(client.getListingReview(LISTING_ID + 1, ['inventory']), {
+    code: 'listing_not_owned',
+  });
+  assert.equal(calls.length, 2);
+  const result = await client.getListingReview(LISTING_ID, ['gallery']);
+  assert.equal(result.reviewContext.gallery.images.status, 'reported');
+  assert.equal(result.reviewContext.gallery.videos.status, 'unavailable');
+  assert.equal(calls.length, 3);
+});
+
+test('review stops on mismatched detail and rejects mismatched inventory identity', async () => {
+  for (const mismatch of ['detail', 'inventory']) {
+    const { client, calls } = createClient([
+      response(shop()),
+      response({ count: 1, results: [listing()] }),
+      response(listing(mismatch === 'detail' ? { user_id: OWNER_ID + 1 } : {})),
+      response({ results: [{ listing_id: LISTING_ID + 1, inventory: { products: [] } }] }),
+    ]);
+    await client.listActiveListings();
+    await assert.rejects(client.getListingReview(LISTING_ID, ['inventory']), {
+      code: 'identity_mismatch',
+    });
+    assert.equal(calls.length, mismatch === 'detail' ? 3 : 4);
+  }
+});

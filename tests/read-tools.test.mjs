@@ -145,3 +145,27 @@ test('both listing tools provide actionable typed diagnostics and reject code sp
     assert.equal(result.content[0].text, 'Listing read failed. Check local setup or retry.');
   }
 });
+
+test('expanded review requires a unique, allowlisted section set and uses the separate read', async () => {
+  const calls = [];
+  const tools = setup({
+    async listActiveListings() {
+      return { listings: [listing], nextOffset: null };
+    },
+    async getListing() {
+      return listing;
+    },
+    async getListingReview(id, sections) {
+      calls.push([id, sections]);
+      return { listing, reviewContext: { item: { type: 'physical' } } };
+    },
+  });
+  const handler = tools.get('get_listing').handler;
+  for (const sections of [[], ['item', 'item'], ['shipping'], ['https://example.com/']]) {
+    assert.equal((await handler({ listingId: 93003, reviewSections: sections })).isError, true);
+  }
+  assert.deepEqual(calls, []);
+  const valid = await handler({ listingId: 93003, reviewSections: ['item'] });
+  assert.deepEqual(calls, [[93003, ['item']]]);
+  assert.equal(JSON.parse(valid.content[0].text).reviewContext.item.type, 'physical');
+});
