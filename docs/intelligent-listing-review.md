@@ -29,3 +29,5 @@ Listing text and review context, including media metadata and personalization pr
 `validate_listing_draft` checks only title, description, and tags. It reports formatting issues and documented limits; it does not judge whether claims are accurate, whether a tag will perform well, or whether the draft is approved. Recheck every product fact against photos and seller-confirmed information.
 
 The complete photo conversation is described in the [listing draft workflow](draft-review-workflow.md).
+
+On a Mac build with the optional bundled video helper, the tool can also attach timestamped frames decoded from the actual Etsy clip. Frame samples are not continuous playback; identify the coverage and any skipped clip. If the helper is unavailable, use the playback link only when the client can inspect it.

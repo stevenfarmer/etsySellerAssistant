@@ -15,14 +15,14 @@ const listing = {
   url: 'https://www.etsy.com/listing/93003/fabricated',
 };
 
-function setup(service, fetchMedia) {
+function setup(service, fetchMedia, resolveVideoDecoder = async () => undefined) {
   const tools = new Map();
   const server = {
     registerTool(name, config, handler) {
       tools.set(name, { config, handler });
     },
   };
-  registerReadOnlyListingTools(server, service, fetchMedia);
+  registerReadOnlyListingTools(server, service, fetchMedia, resolveVideoDecoder);
   return tools;
 }
 
@@ -235,4 +235,59 @@ test('full listing review selects all allowed sections and returns actual image 
   assert.deepEqual(context.photoDelivery, { attachedPositions: [1], missingPositions: [2, 3] });
   assert.match(context.reviewContext.gallery.videos.items[0].playbackUrl, /example.mp4$/);
   assert.deepEqual(output.content[2], { type: 'image', mimeType: 'image/png', data: png });
+});
+
+test('full review adds real timestamped video image blocks only for verified media', async () => {
+  const requests = [];
+  let decodes = 0;
+  const jpeg = Buffer.from([255, 216, 255, 217]).toString('base64');
+  const tools = setup(
+    {
+      async getListingReview() {
+        return {
+          listing,
+          reviewContext: {
+            gallery: {
+              images: { status: 'reported', items: [] },
+              videos: {
+                status: 'reported',
+                items: [
+                  { playbackUrl: 'https://v.etsystatic.com/fixture.mp4' },
+                  { playbackUrl: 'https://v.etsystatic.com.attacker.test/not-etsy.mp4' },
+                ],
+              },
+            },
+          },
+        };
+      },
+    },
+    async (url, init) => {
+      requests.push([url, init]);
+      return new globalThis.Response(Buffer.from([0, 0, 0, 12, 102, 116, 121, 112, 0, 0, 0, 0]), {
+        headers: { 'content-type': 'video/mp4' },
+      });
+    },
+    async () => async () => {
+      decodes += 1;
+      return {
+        durationSeconds: 3,
+        frames: [
+          { timestampSeconds: 0.4, data: jpeg },
+          { timestampSeconds: 2.4, data: jpeg },
+        ],
+      };
+    },
+  );
+  const answer = await tools.get('get_listing').handler({ listingId: 93003, fullReview: true });
+  assert.equal(decodes, 1);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0][1].credentials, 'omit');
+  assert.equal(requests[0][1].redirect, 'error');
+  const payload = JSON.parse(answer.content[0].text);
+  assert.deepEqual(payload.videoDelivery, [
+    { position: 1, status: 'sampled', durationSeconds: 3, timestamps: [0.4, 2.4] },
+    { position: 2, status: 'not_sampled' },
+  ]);
+  assert.equal(answer.content.filter((c) => c.type === 'image').length, 2);
+  assert.match(answer.content[1].text, /0.40s; not continuous playback/);
 });
