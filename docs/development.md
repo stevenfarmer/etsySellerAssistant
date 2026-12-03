@@ -69,3 +69,14 @@ Open it in Finder with **Go > Go to Folder…** and enter the path above. To use
 Use `npm run local -- reset` only when you intend to remove this computer's app credentials, tokens, token state, and selected shop. It does not delete audit records or revoke authorization in Etsy. After a reset, repeat the guided setup and connect steps.
 
 If a detail read fails after restart, list the active listings again first; details are limited to listings returned in the current server session. If the server does not start, verify the Node executable, working directory, and entry point, then run `npm ci` and `npm run build`.
+
+## Optional Mac video frame helper
+
+With Apple’s command-line developer tools already installed, build the optional native helper after building the app:
+
+```sh
+mkdir -p dist/tools
+xcrun swiftc -O -parse-as-library scripts/etsy-video-frames.swift -o dist/tools/etsy-video-frames
+```
+
+A deployment can ship the compiled helper with the Mac build. The runtime does not compile code or install media tools for the seller. If the helper is absent or cannot decode a clip, the review identifies the video as unsampled and retains the Etsy playback link.
