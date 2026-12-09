@@ -42,6 +42,11 @@ jobs:
           cache: npm
       - name: Install locked dependencies
         run: npm ci
+      - name: Build optional Mac video helper
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist/tools
+          xcrun swiftc -O -parse-as-library scripts/etsy-video-frames.swift -o dist/tools/etsy-video-frames
       - name: Validate source and tests
         run: npm run validate
       - name: Audit dependencies
