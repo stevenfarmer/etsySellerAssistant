@@ -1,3 +1,4 @@
+import type { ReviewSection } from './listing-review-context.js';
 import { EtsyReadClient, type ListingSummary } from './read-client.js';
 import type { LocalConfigStore } from '../local/config.js';
 import type { SecretStore } from '../secret-store.js';
@@ -127,6 +128,12 @@ export function createReadService(options: ReadServiceOptions) {
           listings: result.listings.map((listing) => omitShopId(listing)),
           nextOffset: result.nextOffset,
         };
+      });
+    },
+    async getListingReview(listingId: number, sections: readonly ReviewSection[]) {
+      return read(async (client) => {
+        const { listing, reviewContext } = await client.getListingReview(listingId, sections);
+        return { listing: omitShopId(listing), reviewContext };
       });
     },
     async getListing(listingId: number): Promise<PublicListing> {
